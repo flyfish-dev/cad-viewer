@@ -3,9 +3,9 @@ import { computeCadDocumentBounds, resolveCadFitBounds } from '../core/bounds.js
 import { arcPoints, boundsValid, bulgeToPolylinePoints, clamp, ellipsePoints, emptyBounds, isFinitePoint, xy } from '../core/geometry.js';
 import { paintCadText } from '../core/text.js';
 import { cadEntityWorldStrokeWidth, inferEntityKind, isCadPolylineClosed } from '../core/entity.js';
-import { applyByBlockLineTypeInheritance, createDashedCadPrimitives, resolveCadLinePattern, transformCadLineTypeGlyph, type CadLineTypeMarker } from '../core/linetype.js';
+import { applyByBlockLineTypeInheritance, createDashedCadPrimitives, resolveCadLinePattern, drawLineTypeGlyphs } from '../core/linetype.js';
 import { createCadSceneDocument } from '../core/scene.js';
-import { EMPTY_SHX_GLYPH_RESOLVER, type CadShxGlyph, type CadShxGlyphResolver } from '../core/shx.js';
+import { EMPTY_SHX_GLYPH_RESOLVER, type CadShxGlyphResolver } from '../core/shx.js';
 import { matrixFromInsert, transformEntity } from '../core/transform.js';
 import type { CadBlock, CadBounds, CadDocument, CadEntity, CadFitMode, CadPathCommand, CadPoint2D, CadPoint3D } from '../core/types.js';
 
@@ -666,7 +666,6 @@ export class CadCanvasRenderer {
     const pattern = resolveCadLinePattern(e, this.document);
     if (pattern) {
       const primitives = createDashedCadPrimitives(valid, closed, pattern);
-      const fallbackDots = [...primitives.dots];
       this.beginStyledPath(e, false, false);
       for (const [start, end] of primitives.segments) {
         const a = this.worldToScreen(start);
@@ -674,20 +673,14 @@ export class CadCanvasRenderer {
         this.ctx.moveTo(a.x, a.y);
         this.ctx.lineTo(b.x, b.y);
       }
-      for (const marker of primitives.markers ?? []) {
-        const glyph = this.resolveLineTypeGlyph(marker);
-        if (!glyph) continue;
-        removeMatchingPoint(fallbackDots, marker.fallbackPoint);
-        for (const polyline of transformCadLineTypeGlyph(marker, glyph)) {
-          if (polyline.length < 2) continue;
-          const first = this.worldToScreen(polyline[0]);
-          this.ctx.moveTo(first.x, first.y);
-          for (const point of polyline.slice(1)) {
-            const screen = this.worldToScreen(point);
-            this.ctx.lineTo(screen.x, screen.y);
-          }
+      const fallbackDots = drawLineTypeGlyphs(primitives, this.opts.shxGlyphResolver, polyline => {
+        const first = this.worldToScreen(polyline[0]);
+        this.ctx.moveTo(first.x, first.y);
+        for (let index = 1; index < polyline.length; index++) {
+          const screen = this.worldToScreen(polyline[index]);
+          this.ctx.lineTo(screen.x, screen.y);
         }
-      }
+      });
       this.ctx.stroke();
       if (fallbackDots.length > 0) {
         this.ctx.setLineDash([]);
@@ -714,12 +707,6 @@ export class CadCanvasRenderer {
     }
     if (closed) this.ctx.closePath();
     this.finishStroke();
-  }
-
-  private resolveLineTypeGlyph(marker: CadLineTypeMarker): CadShxGlyph | undefined {
-    return marker.kind === 'shape'
-      ? this.opts.shxGlyphResolver.resolveShape(Number(marker.shapeNumber), marker.fontName)
-      : this.opts.shxGlyphResolver.resolveText(String(marker.text ?? ''), marker.fontName);
   }
 
   private markSkipped(type: string): void {
@@ -784,11 +771,4 @@ function cloneStats(stats: RenderStats): RenderStats {
     gpuMemoryBytes: stats.gpuMemoryBytes,
     buildElapsedMs: stats.buildElapsedMs
   };
-}
-
-function removeMatchingPoint(points: CadPoint2D[], target: CadPoint2D): void {
-  const extent = Math.max(1, Math.abs(target.x), Math.abs(target.y));
-  const tolerance = Math.max(1e-9, extent * 1e-12);
-  const index = points.findIndex((point) => Math.hypot(point.x - target.x, point.y - target.y) <= tolerance);
-  if (index >= 0) points.splice(index, 1);
 }

@@ -16,7 +16,7 @@ export default defineConfig({
   build: {
     outDir: 'dist/wasm',
     emptyOutDir: false,
-    sourcemap: true,
+    sourcemap: false,
     target: 'es2020',
     rollupOptions: {
       input: pathResolve(__dirname, 'src/loaders/dwg/DwgWorker.ts'),

@@ -12,7 +12,11 @@
 
 > DWG 使用 `@mlightcad/libredwg-web` / LibreDWG WebAssembly，并默认运行在 Worker 中。DXF 使用 JavaScript 解析器并带内置 fallback。DWF、DWFx、XPS 由 `dwf-viewer` 0.6.x 驱动，覆盖 DWF 6+ ZIP 包、WHIP/W2D 2D 图纸、W3D/HSF 3D eModel、DWFx/OPC/XPS 页面、自适应 CAD 线宽和可选 raster WASM fallback。
 
-## 0.8.2 候选版（尚未发布）
+## 0.8.5 变更
+
+复杂线型按间隔定位 SHX 图形，放不下一个完整图案的短线段显示为实线。打开图纸后，可用 `await viewer.addReferenceFile(file)` 补充缺失的形文件。Canvas2D 和 WebGL 都会自动重绘。
+
+## 0.8.2 变更
 
 修复 DXF `LINE` 端点归一化，包括 BLOCK 内的直线。新增 `await viewer.captureCanvas()`，重新绘制后捕获 Canvas2D / WebGL 线条和文字覆盖层，也支持原生 DWF / DWFx。返回画布可通过 `toBlob()` 编码为 PNG / JPEG；不改变源文档或当前视角。它只输出当前视图 / 当前图纸页，不是全部图纸的矢量 PDF 转换。尚未加载或原生 loader 不支持时明确失败，不返回空白成功。
 

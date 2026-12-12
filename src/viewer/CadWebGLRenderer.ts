@@ -3,9 +3,9 @@ import { computeCadDocumentBounds, resolveCadFitBounds } from '../core/bounds.js
 import { arcPoints, boundsValid, bulgeToPolylinePoints, clamp, ellipsePoints, emptyBounds, includePoint, isFinitePoint, xy } from '../core/geometry.js';
 import { cadTextLayoutBounds, layoutCadText, paintCadText, parseCadText, type CadTextLayout, type ParsedCadText } from '../core/text.js';
 import { cadEntityWorldStrokeWidth, inferEntityKind, isCadPolylineClosed } from '../core/entity.js';
-import { applyByBlockLineTypeInheritance, createDashedCadPrimitives, resolveCadLinePattern, transformCadLineTypeGlyph, type CadLineTypeMarker } from '../core/linetype.js';
+import { applyByBlockLineTypeInheritance, createDashedCadPrimitives, resolveCadLinePattern, drawLineTypeGlyphs } from '../core/linetype.js';
 import { createCadSceneDocument } from '../core/scene.js';
-import { EMPTY_SHX_GLYPH_RESOLVER, type CadShxGlyph } from '../core/shx.js';
+import { EMPTY_SHX_GLYPH_RESOLVER } from '../core/shx.js';
 import { matrixFromInsert, transformEntity } from '../core/transform.js';
 import type { CadBlock, CadBounds, CadDocument, CadEntity, CadFitMode, CadPathCommand, CadPoint2D, CadPoint3D } from '../core/types.js';
 import type { CanvasViewerOptions, RenderStats, ViewChangeEvent, ViewState } from './CadCanvasRenderer.js';
@@ -1035,24 +1035,15 @@ class CpuSceneBuilder {
     const pattern = entity ? resolveCadLinePattern(entity, this.document) : undefined;
     if (pattern) {
       const primitives = createDashedCadPrimitives(valid, closed, pattern);
-      const fallbackDots = [...primitives.dots];
       for (const [start, end] of primitives.segments) {
         this.addSegment(start, end, color);
         if (worldWidth > 1e-9) this.addWideSegment(start, end, worldWidth, color, true);
       }
-      for (const marker of primitives.markers ?? []) {
-        const glyph = this.resolveLineTypeGlyph(marker);
-        if (!glyph) continue;
-        removeMatchingPoint(fallbackDots, marker.fallbackPoint);
-        let added = false;
-        for (const polyline of transformCadLineTypeGlyph(marker, glyph)) {
-          for (let index = 0; index < polyline.length - 1; index++) {
-            this.addSegment(polyline[index], polyline[index + 1], color);
-            added = true;
-          }
+      const fallbackDots = drawLineTypeGlyphs(primitives, this.opts.shxGlyphResolver, polyline => {
+        for (let index = 1; index < polyline.length; index++) {
+          this.addSegment(polyline[index - 1], polyline[index], color);
         }
-        if (!added) fallbackDots.push(marker.point);
-      }
+      });
       for (const point of fallbackDots) this.addLineTypePoint(point, color);
       return;
     }
@@ -1120,12 +1111,6 @@ class CpuSceneBuilder {
     pushVertex(bucket, p, color, this.origin);
     bucket.primitiveCount++;
     this.primitiveCount++;
-  }
-
-  private resolveLineTypeGlyph(marker: CadLineTypeMarker): CadShxGlyph | undefined {
-    return marker.kind === 'shape'
-      ? this.opts.shxGlyphResolver.resolveShape(Number(marker.shapeNumber), marker.fontName)
-      : this.opts.shxGlyphResolver.resolveText(String(marker.text ?? ''), marker.fontName);
   }
 
   private addTriangleFan(points: CadPoint2D[], color: RgbaBytes): void {
@@ -1304,11 +1289,6 @@ function boundsFromPoints(points: CadPoint2D[]): CadBounds {
 function pointsEqual(a: CadPoint2D, b: CadPoint2D): boolean {
   const extent = Math.max(1, Math.abs(a.x), Math.abs(a.y), Math.abs(b.x), Math.abs(b.y));
   return Math.hypot(a.x - b.x, a.y - b.y) <= Math.max(1e-9, extent * 1e-12);
-}
-
-function removeMatchingPoint(points: CadPoint2D[], target: CadPoint2D): void {
-  const index = points.findIndex((point) => pointsEqual(point, target));
-  if (index >= 0) points.splice(index, 1);
 }
 
 function pointBounds(point: CadPoint2D): CadBounds {
