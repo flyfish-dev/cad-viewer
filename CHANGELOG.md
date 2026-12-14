@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.8.4 (candidate, not published)
+## 0.8.5
+
+- Align complex SHX inserts to gap endpoints and keep short strokes continuous. Respect PLINEGEN and share fallback handling between Canvas2D and WebGL.
+- Omit JS and declaration source maps from npm. Worker, WASM, type and stylesheet entries are unchanged.
+
+## 0.8.4
 
 ### Fixed
 

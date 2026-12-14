@@ -1,5 +1,5 @@
 import type { CadDocument, CadEntity, CadLayer, CadLineType, CadPoint2D } from './types.js';
-import type { CadShxGlyph } from './shx.js';
+import type { CadShxGlyph, CadShxGlyphResolver } from './shx.js';
 
 export interface ResolvedCadLinePattern {
   name: string;
@@ -8,13 +8,15 @@ export interface ResolvedCadLinePattern {
   /** Exact signed-pattern semantics used by the renderers. Zero-length runs are marker events. */
   runs: ResolvedCadLinePatternRun[];
   period: number;
+  /** A-alignment for complex patterns starting with a dash. */
+  fit?: 'path' | 'edge';
 }
 
 export interface ResolvedCadLinePatternRun {
   draw: boolean;
   /** World-unit phase advance. A zero-length run does not change the pattern period. */
   length: number;
-  /** Render a screen-space dot as a fallback for a DXF dot or unavailable SHX glyph. */
+  /** A dot or insert at the start of a pen-down element (including zero). */
   marker: boolean;
   /** Source LTYPE element retained for complex shape/text placement. */
   element?: CadLineType['pattern'][number];
@@ -89,9 +91,18 @@ export function resolveCadLinePattern(entity: CadEntity, document?: CadDocument)
   const period = runs.reduce((sum, run) => sum + run.length, 0);
   if (!Number.isFinite(period) || period <= 1e-9) return undefined;
   const hasGap = runs.some((run) => !run.draw && run.length > 1e-12);
-  const hasMarker = runs.some((run) => run.marker);
+  const hasMarker = runs.some((run) => run.marker || isComplexRun(run));
   if (!hasGap && !hasMarker) return undefined;
-  return { name: definition.name, segments: canvasDashSegments(runs, hasGap), runs, period };
+  const result: ResolvedCadLinePattern = { name: definition.name, segments: canvasDashSegments(runs, hasGap), runs, period };
+  if (hasGap && runs[0].draw && runs[0].length > 0 && runs.some(isComplexRun)) {
+    // DWG LWPOLYLINE uses bit 8 for PLINEGEN; DXF group 70 uses bit 7.
+    // Do not restart the pattern at each point of a tessellated curve.
+    const polyline = /^(?:LW)?POLYLINE(?:_?2D|_?3D)?$/.test(entity.type);
+    const mask = document.format === 'dwg' && entity.type === 'LWPOLYLINE' ? 256 : 128;
+    const continuous = entity.hasContinuousLinetypePattern === true || (Number(entity.flag) & mask) !== 0;
+    result.fit = polyline && !continuous && !entity.vertices?.some(v => v.bulge) ? 'edge' : 'path';
+  }
+  return result;
 }
 
 export function createDashedCadSegments(
@@ -103,8 +114,8 @@ export function createDashedCadSegments(
 }
 
 /**
- * Expands one CAD path while keeping the LTYPE phase continuous across every
- * polyline edge. DXF zero-length dots and unavailable complex SHX glyphs are
+ * Expand one path, respecting aligned per-edge patterns and PLINEGEN.
+ * DXF zero-length dots and unavailable complex SHX glyphs are
  * returned as screen-space marker points instead of sub-pixel GL_LINES.
  */
 export function createDashedCadPrimitives(
@@ -134,26 +145,47 @@ export function createDashedCadPrimitives(
   let runIndex = 0;
   let remaining = pattern.runs[0].length;
   let markerPending = true;
+  let cycles = Infinity;
+  const align = (distance: number) => {
+    runIndex = 0;
+    markerPending = true;
+    cycles = Math.floor(distance / pattern.period);
+    // Retain full gaps and center complete repeats. A shorter path is solid.
+    remaining = cycles ? (distance - cycles * pattern.period + pattern.runs[0].length) / 2 : Infinity;
+  };
+  if (pattern.fit === 'path' && !closed) align(totalLength);
   const addDot = (point: CadPoint2D) => {
     const previous = output.dots[output.dots.length - 1];
-    if (previous && Math.hypot(previous.x - point.x, previous.y - point.y) <= 1e-10) return;
+    if (previous && Math.hypot(previous.x - point.x, previous.y - point.y) <= 1e-10) return previous;
     output.dots.push(point);
+    return point;
   };
   const advance = () => {
     runIndex = (runIndex + 1) % pattern.runs.length;
-    remaining = pattern.runs[runIndex].length;
+    if (runIndex === 0) cycles--;
+    remaining = cycles === 0 ? Infinity : pattern.runs[runIndex].length;
     markerPending = true;
   };
   const addMarker = (run: ResolvedCadLinePatternRun, point: CadPoint2D, dx: number, dy: number, edgeLength: number) => {
     const marker = createLineTypeMarker(run, point, dx / edgeLength, dy / edgeLength);
-    addDot(point);
-    if (marker) (output.markers ??= []).push(marker);
+    const fallback = addDot(point);
+    if (!marker) return;
+    marker.fallbackPoint = fallback;
+    // Some producers repeat the same insert on the next zero-length run.
+    // Preserve distinct offsets, angles and overlaid shapes at the same dot.
+    const last = output.markers?.at(-1);
+    if (last && last.fallbackPoint === fallback && last.kind === marker.kind &&
+      last.fontName === marker.fontName && last.shapeNumber === marker.shapeNumber && last.text === marker.text &&
+      last.angle === marker.angle && last.scale === marker.scale &&
+      last.point.x === marker.point.x && last.point.y === marker.point.y) return;
+    (output.markers ??= []).push(marker);
   };
   for (const [start, end] of edges) {
     const dx = end.x - start.x;
     const dy = end.y - start.y;
     const length = Math.hypot(dx, dy);
     if (length <= 1e-14) continue;
+    if (pattern.fit === 'edge') align(length);
     let offset = 0;
     while (offset < length - 1e-12) {
       let zeroRunCount = 0;
@@ -171,7 +203,7 @@ export function createDashedCadPrimitives(
       if (remaining <= 1e-12) break;
       const run = pattern.runs[runIndex];
       if (markerPending) {
-        if (run.marker) {
+        if (run.marker && run.draw) {
           const ratio = offset / length;
           const point = { x: start.x + dx * ratio, y: start.y + dy * ratio };
           if (isComplexRun(run)) addMarker(run, point, dx, dy, length);
@@ -191,6 +223,12 @@ export function createDashedCadPrimitives(
       offset += take;
       remaining -= take;
       if (remaining <= 1e-12) {
+        // A complex negative descriptor advances through a gap. Its insert
+        // is relative to the end of that gap, even across a polyline vertex.
+        if (!run.draw && isComplexRun(run)) {
+          const ratio = offset / length;
+          addMarker(run, { x: start.x + dx * ratio, y: start.y + dy * ratio }, dx, dy, length);
+        }
         advance();
       }
     }
@@ -202,7 +240,7 @@ function patternRuns(definition: CadLineType, scale: number): ResolvedCadLinePat
   const out: ResolvedCadLinePatternRun[] = [];
   for (const element of definition.pattern) {
     const length = Number(element.length);
-    const complex = Number(element.elementTypeFlag ?? 0) !== 0;
+    const complex = (Number(element.elementTypeFlag) & 6) !== 0;
     if (!Number.isFinite(length)) continue;
     // Group 49 keeps its sign semantics even when group 74 attaches a shape
     // or text glyph: positive is a baseline dash, negative is a gap and zero
@@ -210,7 +248,7 @@ function patternRuns(definition: CadLineType, scale: number): ResolvedCadLinePat
     out.push({
       draw: length >= 0,
       length: Math.abs(length) * scale,
-      marker: length >= 0 && (length === 0 || complex),
+      marker: length === 0 || (length > 0 && complex),
       element,
       globalScale: scale
     });
@@ -231,8 +269,38 @@ export function transformCadLineTypeGlyph(marker: CadLineTypeMarker, glyph: CadS
   }));
 }
 
+/** Resolve each insert once for either backend. Use the original fallback
+ * point identity instead of searching and splicing the dot list per glyph. */
+export function drawLineTypeGlyphs(
+  primitives: CadDashedPrimitives,
+  resolver: CadShxGlyphResolver,
+  stroke: (points: CadPoint2D[]) => void
+): CadPoint2D[] {
+  if (!primitives.markers?.length) return primitives.dots;
+  const rendered = new Set<CadPoint2D>();
+  let remaining = DEFAULT_MAX_DASH_PRIMITIVES * 10;
+  for (const marker of primitives.markers) {
+    const glyph = marker.kind === 'shape'
+      ? resolver.resolveShape(Number(marker.shapeNumber), marker.fontName)
+      : resolver.resolveText(marker.text ?? '', marker.fontName);
+    if (!glyph) continue;
+    // A tiny dash with a very intricate glyph must have a finite expansion.
+    for (const line of glyph.polylines) {
+      remaining -= line.length;
+      if (remaining < 0) break;
+    }
+    if (remaining < 0) break;
+    for (const line of transformCadLineTypeGlyph(marker, glyph)) {
+      if (line.length < 2) continue;
+      stroke(line);
+      rendered.add(marker.fallbackPoint);
+    }
+  }
+  return primitives.dots.filter(point => !rendered.has(point));
+}
+
 function isComplexRun(run: ResolvedCadLinePatternRun): boolean {
-  return Number(run.element?.elementTypeFlag ?? 0) !== 0;
+  return (Number(run.element?.elementTypeFlag) & 6) !== 0;
 }
 
 function createLineTypeMarker(

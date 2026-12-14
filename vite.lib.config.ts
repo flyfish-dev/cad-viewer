@@ -28,7 +28,7 @@ export default defineConfig({
     },
     outDir: 'dist',
     emptyOutDir: true,
-    sourcemap: true,
+    sourcemap: false,
     rollupOptions: {
       external: ['dxf-parser', 'dwf-viewer'],
       output: {
