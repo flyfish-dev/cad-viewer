@@ -1,0 +1,150 @@
+diff --git a/scripts/xps-paths.test.mjs b/scripts/xps-paths.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..deb5eeeb07b8ecaa038faea478b906620dd64710
+--- /dev/null
++++ b/scripts/xps-paths.test.mjs
+@@ -0,0 +1,15 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { resolveXpsSource } from '../dist/format/util.js';
++
++for (const [source, expected] of [
++  ['/Documents/1/Pages/a.fpage', 'Documents/1/Pages/a.fpage'],
++  ['Pages/b.fpage#section', 'Documents/1/Pages/b.fpage'],
++  ['../shared/c.fpage?x=/a/b', 'Documents/shared/c.fpage'],
++  ['/Documents/2/doc.fdoc?rev=2', 'Documents/2/doc.fdoc'],
++  ['../../Pages/d.fpage', 'Pages/d.fpage']
++]) {
++  test('XPS Source ' + source, () => {
++    assert.equal(resolveXpsSource('Documents/1/doc.fdoc', source), expected);
++  });
++}
+diff --git a/src/format/dwfx.ts b/src/format/dwfx.ts
+index 2e42c6f1574a0d962776322f1783ede4e396a6ed..0fb8184634a8ce476a3476676d424c4ab2e48746 100644
+--- a/src/format/dwfx.ts
++++ b/src/format/dwfx.ts
+@@ -3,7 +3,7 @@ import { diag } from './types.js';
+ import type { OpcPackageView, OpcRelationship } from './opc.js';
+ import { createOpcView } from './opc.js';
+ import { ZipPackage } from './zip.js';
+-import { decodeUtf8, localName, mimeFromPath, parseXml, normalizePath, resolvePart } from './util.js';
++import { decodeUtf8, localName, mimeFromPath, parseXml, normalizePath, resolveXpsSource } from './util.js';
+ import { makeLoadedDocument, type ImagePageData, type LoadedDwfDocument, type PageData, type XpsPageData, type UnsupportedPageData, type W3dPageData } from './document.js';
+ import { parseW3dModel } from './w3d.js';
+ import { enrichW3dModelFromEModelResources } from './emodelMetadata.js';
+@@ -51,7 +51,7 @@ export async function openDwfx(zip: ZipPackage): Promise<LoadedDwfDocument> {
+         for (const docRef of docRefs) {
+           const source = docRef.getAttribute('Source');
+           if (!source) continue;
+-          const fdocPath = resolvePart(fdseqPath, source);
++          const fdocPath = resolveXpsSource(fdseqPath, source);
+           await collectFixedDocumentPages(opc, fdocPath, pageData, diagnostics);
+         }
+       } catch (err) {
+@@ -292,7 +292,7 @@ async function collectFixedDocumentPages(opc: OpcPackageView, fdocPath: string,
+   for (const pageContent of pageContents) {
+     const source = pageContent.getAttribute('Source');
+     if (!source) continue;
+-    let pagePath = resolvePart(fdocPath, stripQuery(source));
++    let pagePath = resolveXpsSource(fdocPath, source);
+     const relId = source.startsWith('#') ? source.slice(1) : undefined;
+     if (relId) {
+       const rels = await opc.getRelationships(fdocPath);
+diff --git a/src/format/util.ts b/src/format/util.ts
+index 5bc24ad364c4c703a46f7bb5964d61dc2e943f14..5e46abfde26a85ca722706cbdbb1e4ed125b923e 100644
+--- a/src/format/util.ts
++++ b/src/format/util.ts
+@@ -33,6 +33,13 @@ export function resolvePart(basePath: string, target: string): string {
+   return normalizePath((baseDir ? baseDir + '/' : '') + target);
+ }
+
++/** XPS Source can be a package-root URI or relative to its declaring part. */
++export function resolveXpsSource(basePath: string, source: string): string {
++  // Resolve before normalizing. Normalization alone loses both a leading
++  // slash and parent segments, which changes the meaning of the reference.
++  return resolvePart(basePath, source.split(/[?#]/, 1)[0] ?? '');
++}
++
+ export function stripNamespace(name: string): string {
+   const i = name.indexOf(':');
+   return i >= 0 ? name.slice(i + 1) : name;
+diff --git a/src/viewer/DwfViewerBase.ts b/src/viewer/DwfViewerBase.ts
+index aa1ecda8fe8dfaa4e287d290f4158407c768c399..f665670a6c5a6a02f05088dbe1afbcab2d098643 100644
+--- a/src/viewer/DwfViewerBase.ts
++++ b/src/viewer/DwfViewerBase.ts
+@@ -7,6 +7,8 @@ import type { PageRenderOptions, RenderStats } from '../format/types.js';
+ import { PageRenderer } from '../render/PageRenderer.js';
+
+ export interface DwfViewerOptions {
++  /** Scale relative to the fitted page, reported after the render completes. */
++  onZoomChange?: (ratio: number) => void;
+   wasmUrl?: string;
+   lineWeightMode?: 'adaptive' | 'physical' | 'hairline';
+   minStrokeCssPx?: number;
+@@ -64,8 +66,14 @@ export class DwfViewer {
+   private renderRaf = 0;
+   private renderSeq = 0;
+   private currentDpr = 1;
++  private readonly onZoomChange?: (ratio: number) => void;
++  private lastZoom?: number;
++  private readonly resizeObserver: ResizeObserver;
++  private readonly handlePointerMove = (event: PointerEvent) => this.onPointerMove(event);
++  private readonly endDrag = () => { this.drag = undefined; };
+
+   constructor(container: HTMLElement, options: DwfViewerOptions = {}) {
++    this.onZoomChange = options.onZoomChange;
+     this.preferWebgl = options.preferWebgl ?? true;
+     this.preferWasm = options.preferWasm ?? true;
+     this.wasmUrl = options.wasmUrl;
+@@ -116,11 +124,13 @@ export class DwfViewer {
+     this.resetButton.addEventListener('click', () => { this.resetView(); this.requestRender(); });
+     this.canvas.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
+     this.canvas.addEventListener('pointerdown', (e) => this.onPointerDown(e));
+-    window.addEventListener('pointermove', (e) => this.onPointerMove(e));
+-    window.addEventListener('pointerup', () => { this.drag = undefined; });
++    window.addEventListener('pointermove', this.handlePointerMove);
++    window.addEventListener('pointerup', this.endDrag);
++    window.addEventListener('pointercancel', this.endDrag);
+     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+-    new ResizeObserver(() => this.requestRender()).observe(stage);
++    this.resizeObserver = new ResizeObserver(() => this.requestRender());
++    this.resizeObserver.observe(stage);
+     this.setStatus('选择 .dwf/.dwfx 文件');
+   }
+
+@@ -178,8 +188,9 @@ export class DwfViewer {
+       const page = this.doc.pageData[this.pageIndex];
+       if (!page) return undefined;
+       const seq = ++this.renderSeq;
++      const zoom = this.zoom;
+       const task = this.renderer.render(this.pageIndex, this.canvas, {
+-        zoom: this.zoom,
++        zoom,
+         panX: this.panX,
+         panY: this.panY,
+         preferWebgl: this.preferWebgl,
+@@ -201,6 +212,10 @@ export class DwfViewer {
+       try {
+         const stats = await task;
+         if (this.pendingRender === task && seq === this.renderSeq) {
++          if (zoom !== this.lastZoom) {
++            this.lastZoom = zoom;
++            this.onZoomChange?.(zoom);
++          }
+           const warnCount = stats.warnings.filter(w => w.level !== 'info').length;
+           const dprText = this.currentDpr > 1 ? ` · DPR ${this.currentDpr.toFixed(2)}` : '';
+           this.setStatus(`${this.doc.kind.toUpperCase()} · ${page.kind} · ${stats.backend} · ${stats.commands} ops${dprText}${warnCount ? ` · ${warnCount} 警告` : ''}`, warnCount > 0);
+@@ -229,6 +244,12 @@ export class DwfViewer {
+   }
+
+   dispose(): void {
++    this.renderSeq++;
++    this.renderAgain = false;
++    this.resizeObserver.disconnect();
++    window.removeEventListener('pointermove', this.handlePointerMove);
++    window.removeEventListener('pointerup', this.endDrag);
++    window.removeEventListener('pointercancel', this.endDrag);
+     if (this.renderRaf) cancelAnimationFrame(this.renderRaf);
+     this.renderRaf = 0;
+     this.renderer?.dispose();

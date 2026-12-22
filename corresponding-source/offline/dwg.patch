@@ -1,0 +1,13 @@
+--- a/bindings/javascript/embind/binding_ent.cpp
++++ b/bindings/javascript/embind/binding_ent.cpp
+@@ -492,3 +492,3 @@
+
+-EMSCRIPTEN_BINDINGS(libredwg_dwg_object) {
++EMSCRIPTEN_BINDINGS(libredwg_dictionary_texts) {
+   DEFINE_FUNC(dwg_object_dictionary_get_texts);
+--- a/bindings/javascript/embind/binding_dynapi.cpp
++++ b/bindings/javascript/embind/binding_dynapi.cpp
+@@ -284,2 +284,3 @@
+     result.set("data", *reinterpret_cast<BITCODE_BL*>(&((char *)_obj)[f->offset]));
++    return result;
+   } else {
