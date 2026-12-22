@@ -223,6 +223,7 @@ const viewer = new CadViewer({
   },
   onRenderStats: updateRenderStats,
   onViewChange: updateViewInfo,
+  onNativeZoomChange: (zoomPercent) => updateViewInfo({ zoomPercent }),
   onReferenceStateChange: updateReferenceState
 });
 
@@ -252,7 +253,12 @@ contrastButton.addEventListener('click', () => {
   applyAppearance();
 });
 
-clearButton.addEventListener('click', () => {
+clearButton.addEventListener('click', closePreview);
+
+export function closePreview(): void {
+  activeAbort?.abort();
+  activeAbort = undefined;
+  setLoading(false);
   viewer.clear();
   fileNameEl.textContent = 'No file loaded';
   fileNameDetailEl.textContent = '—';
@@ -277,7 +283,7 @@ clearButton.addEventListener('click', () => {
   warningsEl.classList.add('muted');
   emptyHint.classList.remove('is-hidden');
   setStatus('Ready');
-});
+}
 
 bomCsvButton.addEventListener('click', () => {
   if (!currentBom?.tables.length) return;
@@ -341,21 +347,30 @@ canvas.addEventListener('mousemove', (event) => {
   cursorEl.textContent = `x: ${formatNumber(point.x)}, y: ${formatNumber(point.y)}`;
 });
 
-async function loadFile(file: File): Promise<void> {
+export async function openPreview(file: File): Promise<void> {
+  return loadFile(file, true);
+}
+
+async function loadFile(file: File, propagate = false): Promise<void> {
   activeAbort?.abort();
-  activeAbort = new AbortController();
+  const request = new AbortController();
+  activeAbort = request;
   try {
     setStatus(`Loading ${file.name}…`);
     emptyHint.classList.add('is-hidden');
-    await viewer.loadFile(file, { signal: activeAbort.signal, useWorker: true });
+    await viewer.loadFile(file, { signal: request.signal, useWorker: true });
   } catch (error) {
+    if (activeAbort !== request) return;
     const message = error instanceof Error ? error.message : String(error);
     const aborted = error instanceof DOMException && error.name === 'AbortError';
     setStatus(aborted ? 'Loading cancelled' : message, !aborted);
     if (!viewer.getDocument()) emptyHint.classList.remove('is-hidden');
+    if (propagate) throw error;
   } finally {
-    activeAbort = undefined;
-    setLoading(false);
+    if (activeAbort === request) {
+      activeAbort = undefined;
+      setLoading(false);
+    }
   }
 }
 
@@ -543,7 +558,7 @@ function updateRenderStats(stats: RenderStats): void {
   gpuMemoryEl.textContent = typeof stats.gpuMemoryBytes === 'number' ? formatBytes(stats.gpuMemoryBytes) : '—';
 }
 
-function updateViewInfo(event: ViewChangeEvent): void {
+function updateViewInfo(event: Pick<ViewChangeEvent, 'zoomPercent'>): void {
   zoomEl.textContent = `${event.zoomPercent.toFixed(0)}%`;
 }
 

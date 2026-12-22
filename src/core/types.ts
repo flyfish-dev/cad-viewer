@@ -576,6 +576,8 @@ export interface CadLoadOptions {
   dwfMinFilledAreaCssPx?: number;
   /** Receives coarse loader progress events. */
   onProgress?: (progress: CadLoadProgress) => void;
+  /** Native page viewers report zoom relative to fit, independently of CAD bounds. */
+  onNativeZoomChange?: (percent: number) => void;
 }
 
 export interface CadLoadResult {
@@ -604,6 +606,7 @@ export interface CadNativeRenderableLoader extends CadLoader {
   fit?(): void;
   zoomIn?(): void;
   zoomOut?(): void;
+  getZoomPercent?(): number;
   resize?(): void;
   setNativeOptions?(options: CadLoadOptions): void;
   captureCanvas?(): Promise<HTMLCanvasElement>;

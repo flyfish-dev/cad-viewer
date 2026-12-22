@@ -267,7 +267,7 @@ export class CadViewer {
     const document = this.getSourceDocument();
     return document ? extractCadBom(document, options) : undefined;
   }
-  getZoomPercent(): number { return this.activeNativeLoader ? 100 : this.renderer.getZoomPercent(); }
+  getZoomPercent(): number { return this.activeNativeLoader ? this.activeNativeLoader.getZoomPercent?.() ?? 100 : this.renderer.getZoomPercent(); }
   isNativeRendererActive(): boolean { return Boolean(this.activeNativeLoader); }
 
   /** Captures the current view, including text overlays, without changing source data or pan/zoom. */

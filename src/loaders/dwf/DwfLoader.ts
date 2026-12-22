@@ -21,6 +21,7 @@ export class DwfLoader implements CadNativeRenderableLoader {
   readonly nativeRenderer = true as const;
   private readonly defaults: CadLoadOptions;
   private native?: DwfViewer;
+  private zoomPercent = 100;
   private host?: HTMLElement;
   private lastStats?: DwfRenderStats;
 
@@ -67,7 +68,14 @@ export class DwfLoader implements CadNativeRenderableLoader {
     this.unmount();
     this.host = host;
     host.replaceChildren();
-    this.native = new DwfViewer(host, viewerOptions);
+    this.zoomPercent = 100;
+    this.native = new DwfViewer(host, {
+      ...viewerOptions,
+      onZoomChange: (ratio: number) => {
+        this.zoomPercent = ratio * 100;
+        merged.onNativeZoomChange?.(this.zoomPercent);
+      }
+    } as DwfViewerOptions);
 
     merged.onProgress?.({ phase: 'parse', format, message: 'Parsing DWF package and page streams…', percent: 58 });
     await this.native.load(bytes, {
@@ -96,6 +104,10 @@ export class DwfLoader implements CadNativeRenderableLoader {
 
   fit(): void {
     this.native?.fit();
+  }
+
+  getZoomPercent(): number {
+    return this.zoomPercent;
   }
 
   zoomIn(): void {
