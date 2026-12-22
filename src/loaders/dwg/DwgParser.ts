@@ -183,6 +183,18 @@ export function normalizeDwgDatabase(rawDb: unknown, sourceName?: string, versio
   const xrecords = extractXRecords(record, dictionaries);
   const dataLinks = extractDataLinks(record);
   const dataTables = extractDataTables(record);
+  // LibreDWG exposes the actual LAYOUT tab order and its owning BLOCK_RECORD.
+  // Preserve only these small fields across the worker boundary; keepRaw must stay optional.
+  const layoutRows = (record.objects as { LAYOUT?: unknown[] } | undefined)?.LAYOUT;
+  const layouts = Array.isArray(layoutRows) ? layoutRows.flatMap(value => {
+    if (!value || typeof value !== 'object') return [];
+    const row = value as Record<string, unknown>;
+    const name = stringOrUndefined(row.layoutName);
+    const blockRecord = nativeHandleValue(row.paperSpaceTableId)?.toUpperCase();
+    if (!name || !blockRecord) return [];
+    const order = Number(row.tabOrder);
+    return [{ name, blockRecord, order: Number.isFinite(order) ? order : 0, model: order === 0 }];
+  }).sort((a, b) => a.order - b.order) : [];
   const rawEntities = Array.isArray(record.entities) ? record.entities : [];
   const normalizeOptions = { keepRaw: Boolean(options.keepRaw), includeUnknownProperties: Boolean(options.keepRaw) };
   const entities = rawEntities
@@ -204,6 +216,7 @@ export function normalizeDwgDatabase(rawDb: unknown, sourceName?: string, versio
     dataTables,
     metadata: {
       parser: '@mlightcad/libredwg-web',
+      layouts,
       parserMode: 'wasm',
       version,
       savedView,

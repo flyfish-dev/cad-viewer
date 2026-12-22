@@ -549,6 +549,8 @@ export interface CadLoadOptions {
   signal?: AbortSignal;
 
   /** URL to dwf-viewer's optional 2D raster fallback WASM asset, usually /wasm/dwfv-render.wasm. */
+  /** Optional embedding-app labels for the native DWF controls and status. */
+  dwfLabels?: { page?: string; fit?: string; warnings?: string; parsing?: string; open?: string; failed?: string; model?: string; nodes?: string };
   dwfWasmUrl?: string;
   /** Prefer dwf-viewer's WebGL paths for W2D/W3D rendering. */
   dwfPreferWebgl?: boolean;
