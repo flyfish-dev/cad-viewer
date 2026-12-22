@@ -12,6 +12,10 @@ The project provides a clean loader architecture for **DWG**, **DXF**, **DWF**, 
 
 > DWG support uses `@mlightcad/libredwg-web` / LibreDWG WebAssembly in a worker. DXF support uses JavaScript parsing plus a built-in fallback parser. DWF, DWFx and XPS support is powered by `dwf-viewer` 0.6.x, including DWF 6+ ZIP containers, WHIP/W2D 2D sheets, W3D/HSF 3D eModel geometry, DWFx/OPC/XPS pages, adaptive CAD line weights and an optional raster WASM fallback.
 
+## What changed in 0.8.6
+
+DWG and DXF now expose named model and paper layouts, their tab order and owning block records. For DWF/DWFx/XPS, hosts can localize native controls while retaining page selection and fit.
+
 ## What changed in 0.8.5
 
 Complex line patterns now place SHX shapes after the specified gap. Both Canvas2D and WebGL redraw the drawing when you load a missing shape file with `await viewer.addReferenceFile(file)`. Short segments stay solid when a complete pattern cannot fit.

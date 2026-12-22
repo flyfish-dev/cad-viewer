@@ -12,6 +12,10 @@
 
 > DWG 使用 `@mlightcad/libredwg-web` / LibreDWG WebAssembly，并默认运行在 Worker 中。DXF 使用 JavaScript 解析器并带内置 fallback。DWF、DWFx、XPS 由 `dwf-viewer` 0.6.x 驱动，覆盖 DWF 6+ ZIP 包、WHIP/W2D 2D 图纸、W3D/HSF 3D eModel、DWFx/OPC/XPS 页面、自适应 CAD 线宽和可选 raster WASM fallback。
 
+## 0.8.6 变更
+
+DWG、DXF 可读取模型与图纸布局的原始名称、页签顺序和所属块记录。DWF、DWFx 和 XPS 可使用宿主提供的界面文字，保留原生选页与适应视图功能。
+
 ## 0.8.5 变更
 
 复杂线型按间隔定位 SHX 图形，放不下一个完整图案的短线段显示为实线。打开图纸后，可用 `await viewer.addReferenceFile(file)` 补充缺失的形文件。Canvas2D 和 WebGL 都会自动重绘。
