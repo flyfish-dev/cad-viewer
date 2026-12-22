@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.6
+
+- Expose the authored DWG/DXF model and paper layout names, tab order and owning block records without retaining a second copy of the raw drawing. Use this metadata to distinguish named layouts from arbitrary drawing layers.
+- Pass host-supplied native labels into the DWF/DWFx/XPS viewer. DWF Viewer 0.6.9 also resolves absolute and relative FixedDocument page parts consistently.
+- Include the original notices for bundled native and font components in standalone dist/ copies as well as the npm package.
+- Fix the public CommonJS entry on supported Node versions by letting Node load the native ESM implementation. Browser UMD behavior and asset sizes do not change.
+
 ## 0.8.5
 
 - Align complex SHX inserts to gap endpoints and keep short strokes continuous. Respect PLINEGEN and share fallback handling between Canvas2D and WebGL.

@@ -54,6 +54,8 @@ const MAX_XDATA_ENTRIES_PER_ENTITY = 20_000;
 const MAX_XRECORD_VALUES = 100_000;
 
 export interface DxfBomSupplement {
+  layouts: { name: string; blockRecord: string; order: number; model: boolean }[];
+  layoutOwners: Map<string, string>;
   layers: CadLayer[];
   attributes: DxfAttributeAttachment[];
   xdataByHandle: Map<string, CadXData[]>;
@@ -75,6 +77,8 @@ export interface DxfBomSupplement {
  */
 export function parseDxfBomSupplement(text: string): DxfBomSupplement {
   const warnings: string[] = [];
+  const layouts: DxfBomSupplement['layouts'] = [];
+  const layoutOwners = new Map<string, string>();
   const records = splitDxfRecords(parseDxfPairs(text, warnings), warnings);
   const attributes: DxfAttributeAttachment[] = [];
   const layers: CadLayer[] = [];
@@ -91,6 +95,23 @@ export function parseDxfBomSupplement(text: string): DxfBomSupplement {
   const locatorCounters = new Map<string, number>();
 
   for (const record of records) {
+    if (record.section === 'OBJECTS' && record.type === 'LAYOUT') {
+      // There are two subclasses and two 330s. The first 330 owns LAYOUT itself;
+      // the 330 after AcDbLayout is the BLOCK_RECORD owning this tab's entities.
+      const start = record.pairs.findIndex(p => p.code === 100 && p.value.trim() === 'AcDbLayout');
+      if (start < 0) continue;
+      const fields = record.pairs.slice(start + 1);
+      const name = fields.find(p => p.code === 1)?.value.trim();
+      const blockRecord = fields.find(p => p.code === 330)?.value.trim().toUpperCase();
+      const order = Number(fields.find(p => p.code === 71)?.value);
+      if (name && blockRecord && Number.isFinite(order)) layouts.push({ name, blockRecord, order, model: order === 0 });
+      continue;
+    }
+    if (record.section === 'ENTITIES' || record.section === 'BLOCKS') {
+      const h = record.pairs.find(p => p.code === 5)?.value.trim().toUpperCase();
+      const owner = readEntityOwner(record.pairs);
+      if (h && owner) layoutOwners.set(h, owner.toUpperCase());
+    }
     if (record.section === 'TABLES' && record.type === 'LAYER') {
       const layer = parseLayer(record);
       if (layer) layers.push(layer);
@@ -154,7 +175,7 @@ export function parseDxfBomSupplement(text: string): DxfBomSupplement {
   }
 
   resolveXRecordNames(dictionaries, xrecords);
-  return { layers, attributes, xdataByHandle, xdataByLocator, tables, dictionaries, xrecords, dataLinks, dataTables, warnings };
+  return { layouts: layouts.sort((a, b) => a.order - b.order), layoutOwners, layers, attributes, xdataByHandle, xdataByLocator, tables, dictionaries, xrecords, dataLinks, dataTables, warnings };
 }
 
 export function applyDxfBomSupplement(document: CadDocument, supplement: DxfBomSupplement): void {
@@ -168,6 +189,11 @@ export function applyDxfBomSupplement(document: CadDocument, supplement: DxfBomS
   indexEntityContext(document.entities, canonicalContext('ENTITIES'), entitiesByHandle, entitiesByLocator);
   for (const block of allBlocks) indexEntityContext(block.entities, canonicalContext('BLOCKS', block.name), entitiesByHandle, entitiesByLocator);
 
+  document.metadata.layouts = supplement.layouts;
+  for (const [handle, owner] of supplement.layoutOwners) {
+    const entity = entitiesByHandle.get(handle);
+    if (entity) entity.ownerBlockRecordHandle = owner;
+  }
   for (const { ownerHandle, ownerLocator, attribute } of supplement.attributes) {
     const owner = (ownerHandle ? entitiesByHandle.get(canonicalHandle(ownerHandle)) : undefined)
       ?? (ownerLocator ? entitiesByLocator.get(locatorKey(ownerLocator)) : undefined);

@@ -60,7 +60,7 @@ export class DwfLoader implements CadNativeRenderableLoader {
     const format = normalizeFormat(detectCadFormat(input, bytes), extensionOf(input));
     const wasmUrl = resolveDwfWasmUrl(merged);
     const background = resolveDwfBackground(merged);
-    const viewerOptions = buildDwfViewerOptions(merged, wasmUrl, background);
+    const viewerOptions = { ...buildDwfViewerOptions(merged, wasmUrl, background), labels: merged.dwfLabels };
     const loadOptions = buildDwfLoadOptions(merged, wasmUrl, background);
 
     merged.onProgress?.({ phase: 'native-render', format, message: 'Mounting native DWF renderer…', percent: 28 });

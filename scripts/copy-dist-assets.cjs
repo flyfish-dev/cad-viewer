@@ -31,6 +31,24 @@ for (const entry of fs.readdirSync(publicWasm)) {
   fs.chmodSync(target, 0o644);
 }
 
+// A standalone dist/ copy includes native binaries even when the npm dependency
+// directories are absent at deployment. Keep each original grant with those files.
+const notices = [
+  ['LICENSE', 'cad-viewer-LICENSE.txt'],
+  ['NOTICE', 'cad-viewer-NOTICE.txt'],
+  ['licenses/libredwg-web-GPL-3.0.txt', 'libredwg-web-GPL-3.0.txt'],
+  ['licenses/jsmn-MIT.txt', 'jsmn-MIT.txt'],
+  ['node_modules/@mlightcad/shx-parser/LICENSE', 'shx-parser-LICENSE.txt'],
+  ['node_modules/dwf-viewer/LICENSE', 'dwf-viewer-LICENSE.txt'],
+  ['node_modules/dwf-viewer/NOTICE', 'dwf-viewer-NOTICE.txt']
+];
+const noticeDir = path.join(dist, 'licenses');
+fs.mkdirSync(noticeDir, { recursive: true });
+for (const [relativeSource, name] of notices) {
+  // A missing grant is a build error, not an optional asset.
+  fs.copyFileSync(path.join(projectRoot, relativeSource), path.join(noticeDir, name));
+}
+
 // Compatibility entry for consumers or static examples that request /dist/index.js.
 // The canonical ESM bundle remains cad-viewer.es.js.
 fs.writeFileSync(

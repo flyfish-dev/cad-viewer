@@ -1,6 +1,6 @@
 {
   "name": "@flyfish-dev/cad-viewer",
-  "version": "0.8.5",
+  "version": "0.8.6",
   "description": "A production-oriented browser CAD viewer for DWG, DXF, DWF, DWFx and XPS with worker-backed LibreDWG WASM, WebGL/Canvas rendering, external SHX references and native DWF support.",
   "type": "module",
   "license": "AGPL-3.0-only",
@@ -49,6 +49,9 @@
   "exports": {
     ".": {
       "types": "./dist/types/index.d.ts",
+      "node": {
+        "require": "./dist/cad-viewer.es.js"
+      },
       "import": "./dist/cad-viewer.es.js",
       "require": "./dist/cad-viewer.umd.cjs",
       "default": "./dist/cad-viewer.es.js"
@@ -104,7 +107,7 @@
   "dependencies": {
     "@mlightcad/libredwg-web": "0.7.9",
     "@mlightcad/shx-parser": "^1.4.5",
-    "dwf-viewer": "^0.6.8",
+    "dwf-viewer": "^0.6.9",
     "dxf-parser": "^1.1.2"
   },
   "devDependencies": {
